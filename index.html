@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>結晶格子ビルダー</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { margin: 0; overflow: hidden; background-color: #111827; }
+    /* カスタムスクロールバー */
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #6b7280; }
+    
+    #canvas-container { cursor: grab; }
+    #canvas-container:active { cursor: grabbing; }
+    
+    /* KaTeXの数式色調整 */
+    .katex { color: #e5e7eb; font-size: 1.05em !important; }
+  </style>
+  <!-- KaTeX (数式表示用) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+  <!-- Three.jsのインポートマップ -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.158.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body class="text-white font-sans antialiased">
+
+  <div id="app" class="relative w-full h-screen overflow-hidden">
+    <!-- 3Dキャンバス -->
+    <div id="canvas-container" class="absolute inset-0"></div>
+    
+    <!-- UIパネル -->
+    <div class="absolute top-4 right-4 w-[calc(100vw-2rem)] sm:w-[420px] bg-gray-800/85 backdrop-blur-md border border-gray-700 rounded-xl p-5 shadow-2xl flex flex-col gap-4 max-h-[calc(100vh-2rem)] overflow-y-auto z-10">
+      <h1 class="text-xl font-bold text-blue-400">結晶格子ビルダー</h1>
+      
+      <!-- 格子選択 -->
+      <div>
+        <label class="block text-sm font-medium text-gray-400 mb-1">結晶構造</label>
+        <select id="lattice-select" class="w-full bg-gray-900 border border-gray-600 rounded px-3 py-2 text-sm outline-none focus:border-blue-500 transition-colors">
+          <option value="sc">単純立方格子 (SC)</option>
+          <option value="bcc" selected>体心立方格子 (BCC)</option>
+          <option value="fcc">面心立方格子 (FCC)</option>
+          <option value="hcp">六方最密構造 (HCP)</option>
+        </select>
+      </div>
+
+      <!-- 情報表示 -->
+      <div class="bg-gray-900/60 rounded-lg p-3 text-sm flex flex-col gap-2 border border-gray-700/50">
+        <div class="flex justify-between items-center"><span class="text-gray-400">原子数:</span> <span id="info-atoms" class="font-bold text-white">2</span></div>
+        <div class="flex justify-between items-center"><span class="text-gray-400">配位数:</span> <span id="info-coordination" class="font-bold text-white">8</span></div>
+        <div class="flex justify-between items-center"><span class="text-gray-400">充填率:</span> <span id="info-packing" class="font-bold text-emerald-400">68.0%</span></div>
+        
+        <!-- 計算式表示エリア -->
+        <div class="mt-2 p-2 bg-gray-800 rounded border border-gray-700 overflow-x-auto overflow-y-hidden">
+          <div id="info-formula" class="text-center min-h-[3rem] flex items-center justify-center"></div>
+        </div>
+
+        <div class="h-px bg-gray-700 my-1"></div>
+        <p id="info-desc" class="text-xs text-gray-300 leading-relaxed"></p>
+      </div>
+
+      <!-- スケールコントロール -->
+      <div>
+        <label class="block text-sm font-medium text-gray-400 mb-1 flex justify-between">
+          <span>原子の表示サイズ</span>
+          <span id="scale-val" class="text-blue-300">100%</span>
+        </label>
+        <input type="range" id="atom-scale" min="0.1" max="1" step="0.05" value="1" class="w-full accent-blue-500 cursor-pointer">
+        <p class="text-[10px] text-gray-500 mt-1">※100%で実際の接触状態を再現</p>
+      </div>
+
+      <!-- スライス（断面）コントロール -->
+      <div class="border-t border-gray-700 pt-3">
+        <label class="block text-sm font-medium text-gray-400 mb-3">スライス (断面図)</label>
+        <div class="flex flex-col gap-3">
+          <div>
+            <div class="flex justify-between text-xs text-gray-400 mb-1"><span>X軸</span> <span id="slice-x-val" class="font-mono">15.0</span></div>
+            <input type="range" id="slice-x" class="w-full accent-red-500 cursor-pointer">
+          </div>
+          <div>
+            <div class="flex justify-between text-xs text-gray-400 mb-1"><span>Y軸</span> <span id="slice-y-val" class="font-mono">15.0</span></div>
+            <input type="range" id="slice-y" class="w-full accent-green-500 cursor-pointer">
+          </div>
+          <div>
+            <div class="flex justify-between text-xs text-gray-400 mb-1"><span>Z軸</span> <span id="slice-z-val" class="font-mono">15.0</span></div>
+            <input type="range" id="slice-z" class="w-full accent-blue-500 cursor-pointer">
+          </div>
+          <button id="reset-slice" class="mt-2 w-full py-1.5 bg-gray-700 hover:bg-gray-600 rounded text-sm transition-colors active:bg-gray-500">スライスをリセット</button>
+        </div>
+      </div>
+
+      <!-- その他のコントロール -->
+      <div class="border-t border-gray-700 pt-3 flex items-center justify-between">
+        <label class="text-sm font-medium text-gray-400">自動回転</label>
+        <label class="relative inline-flex items-center cursor-pointer">
+          <input type="checkbox" id="auto-rotate" class="sr-only peer">
+          <div class="w-9 h-5 bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-500"></div>
+        </label>
+      </div>
+    </div>
+    
+    <!-- 操作説明 -->
+    <div class="absolute bottom-4 left-4 bg-gray-900/50 px-3 py-1.5 rounded-md text-xs text-gray-300 backdrop-blur-sm pointer-events-none">
+      🖱️ ドラッグ: 回転 &nbsp;|&nbsp; 右ドラッグ: 移動 &nbsp;|&nbsp; スクロール: ズーム
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // --- 結晶データ定義 ---
+    const crystalData = {
+      sc: {
+        name: '単純立方格子 (SC)',
+        atoms: '1',
+        coordination: '6',
+        packing: 52.4,
+        formula: 'r = \\frac{a}{2} \\implies \\frac{1 \\times \\frac{4}{3}\\pi r^3}{a^3} = \\frac{\\pi}{6}',
+        desc: '各頂点に原子が配置される最も単純な構造。隙間が大きく不安定なため、ポロニウム(Po)などごく一部の元素しかこの構造をとりません。'
+      },
+      bcc: {
+        name: '体心立方格子 (BCC)',
+        atoms: '2',
+        coordination: '8',
+        packing: 68.0,
+        formula: 'r = \\frac{\\sqrt{3}a}{4} \\implies \\frac{2 \\times \\frac{4}{3}\\pi r^3}{a^3} = \\frac{\\sqrt{3}\\pi}{8}',
+        desc: '立方体の各頂点と中心に原子が配置されます。アルカリ金属（Li, Na, Kなど）や常温の鉄(Fe)などがこの構造をとります。'
+      },
+      fcc: {
+        name: '面心立方格子 (FCC)',
+        atoms: '4',
+        coordination: '12',
+        packing: 74.0,
+        formula: 'r = \\frac{\\sqrt{2}a}{4} \\implies \\frac{4 \\times \\frac{4}{3}\\pi r^3}{a^3} = \\frac{\\sqrt{2}\\pi}{6}',
+        desc: '立方体の各頂点と各面の中心に原子が配置される最密充填構造の一つです。アルミニウム(Al)、銅(Cu)、金(Au)、銀(Ag)などがこの構造をとります。'
+      },
+      hcp: {
+        name: '六方最密構造 (HCP)',
+        atoms: '2 (単位格子) / 6 (表示全体)',
+        coordination: '12',
+        packing: 74.0,
+        formula: '\\text{\\small 基本単位格子(菱形柱)で計算:} \\\\ \\frac{2 \\times \\frac{4}{3}\\pi r^3}{\\left(\\frac{\\sqrt{3}}{2}a^2\\right) \\times \\left(\\sqrt{\\frac{8}{3}}a\\right)} = \\frac{\\sqrt{2}\\pi}{6}',
+        desc: '六角柱を基本単位として原子が配置される最密充填構造の一つです。マグネシウム(Mg)、亜鉛(Zn)、チタン(Ti)などがこの構造をとります。'
+      }
+    };
+
+    // --- 定数・グローバル変数 ---
+    const A = 10; // 格子定数 (基本サイズ)
+    const MAX_CLIP = 15; // スライダーの最大値
+
+    // カラーパレット
+    const COLOR_CORNER = 0x3b82f6; // 青: 頂点
+    const COLOR_CENTER = 0xef4444; // 赤: 体心
+    const COLOR_FACE   = 0x10b981; // 緑: 面心
+    const COLOR_HCP_MID= 0xf59e0b; // 黄: HCP中間層
+
+    let scene, camera, renderer, controls;
+    let atomMeshes = [];
+    let unitCellLines = null;
+
+    // クリッピングプレーン (X, Y, Z軸方向のスライス)
+    const clipPlanes = [
+      new THREE.Plane(new THREE.Vector3(-1, 0, 0), MAX_CLIP), // X軸
+      new THREE.Plane(new THREE.Vector3(0, -1, 0), MAX_CLIP), // Y軸
+      new THREE.Plane(new THREE.Vector3(0, 0, -1), MAX_CLIP)  // Z軸
+    ];
+
+    // --- 初期化処理 ---
+    function init() {
+      const container = document.getElementById('canvas-container');
+
+      // シーン構築
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x111827); // Tailwind gray-900
+
+      // カメラ構築
+      camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+      camera.position.set(26, 20, 26); // モデルがパネルに被らないよう少し引き気味にする
+      updateCameraOffset();
+
+      // レンダラー構築
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(window.devicePixelRatio);
+      renderer.localClippingEnabled = true; // スライス機能を有効化
+      container.appendChild(renderer.domElement);
+
+      // コントロール (マウス操作)
+      controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.05;
+      controls.autoRotate = false;
+      controls.autoRotateSpeed = 1.0;
+
+      // 照明
+      const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+      scene.add(ambientLight);
+
+      const dirLight1 = new THREE.DirectionalLight(0xffffff, 0.8);
+      dirLight1.position.set(10, 20, 10);
+      scene.add(dirLight1);
+
+      const dirLight2 = new THREE.DirectionalLight(0xffffff, 0.4);
+      dirLight2.position.set(-10, -10, -10);
+      scene.add(dirLight2);
+
+      // UIイベントのセットアップ
+      setupUI();
+
+      // 初期表示の生成
+      const initialType = document.getElementById('lattice-select').value;
+      updateInfo(initialType);
+      buildLattice(initialType, 1.0);
+
+      // ウィンドウリサイズ対応
+      window.addEventListener('resize', onWindowResize);
+
+      // アニメーション開始
+      animate();
+    }
+
+    // --- ジオメトリ生成関連 ---
+    
+    // 原子の生成
+    function createAtom(x, y, z, r, color, atomScale) {
+      // 球体ジオメトリ
+      const geometry = new THREE.SphereGeometry(r * atomScale, 32, 32);
+      // マテリアル (切断面の内側が見えるように DoubleSide)
+      const material = new THREE.MeshStandardMaterial({
+        color: color,
+        metalness: 0.2,
+        roughness: 0.3,
+        clippingPlanes: clipPlanes,
+        side: THREE.DoubleSide 
+      });
+      const sphere = new THREE.Mesh(geometry, material);
+      sphere.position.set(x, y, z);
+      scene.add(sphere);
+      atomMeshes.push(sphere);
+    }
+
+    // 立方体の枠線描画
+    function createBoxOutline(a) {
+      const geometry = new THREE.BoxGeometry(a, a, a);
+      const edges = new THREE.EdgesGeometry(geometry);
+      unitCellLines = new THREE.LineSegments(
+        edges, 
+        new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25 })
+      );
+      scene.add(unitCellLines);
+    }
+
+    // 六角柱の枠線描画 (HCP用)
+    function createHexPrismOutline(a, c) {
+      const material = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25 });
+      const points = [];
+      
+      // 上面と底面の六角形
+      for (let z of [-c/2, c/2]) {
+        for(let i=0; i<6; i++) {
+          const t1 = i * Math.PI / 3;
+          const t2 = (i+1) * Math.PI / 3;
+          points.push(new THREE.Vector3(a * Math.cos(t1), a * Math.sin(t1), z));
+          points.push(new THREE.Vector3(a * Math.cos(t2), a * Math.sin(t2), z));
+        }
+      }
+      // 縦の接続線
+      for(let i=0; i<6; i++) {
+        const t = i * Math.PI / 3;
+        points.push(new THREE.Vector3(a * Math.cos(t), a * Math.sin(t), -c/2));
+        points.push(new THREE.Vector3(a * Math.cos(t), a * Math.sin(t), c/2));
+      }
+      
+      const geometry = new THREE.BufferGeometry().setFromPoints(points);
+      unitCellLines = new THREE.LineSegments(geometry, material);
+      scene.add(unitCellLines);
+    }
+
+    // 既存のオブジェクトをクリア
+    function clearLattice() {
+      atomMeshes.forEach(mesh => scene.remove(mesh));
+      atomMeshes = [];
+      if (unitCellLines) {
+        scene.remove(unitCellLines);
+        unitCellLines = null;
+      }
+    }
+
+    // 格子の構築ルーター
+    function buildLattice(type, scale) {
+      clearLattice();
+      switch(type) {
+        case 'sc':  buildSC(scale); break;
+        case 'bcc': buildBCC(scale); break;
+        case 'fcc': buildFCC(scale); break;
+        case 'hcp': buildHCP(scale); break;
+      }
+    }
+
+    // 単純立方格子 (SC)
+    function buildSC(scale) {
+      const r = A / 2;
+      for(let i=0; i<2; i++) {
+        for(let j=0; j<2; j++) {
+          for(let k=0; k<2; k++) {
+            const x = (i===0 ? -A/2 : A/2);
+            const y = (j===0 ? -A/2 : A/2);
+            const z = (k===0 ? -A/2 : A/2);
+            createAtom(x, y, z, r, COLOR_CORNER, scale);
+          }
+        }
+      }
+      createBoxOutline(A);
+    }
+
+    // 体心立方格子 (BCC)
+    function buildBCC(scale) {
+      const r = A * Math.sqrt(3) / 4;
+      // 頂点
+      for(let i=0; i<2; i++) {
+        for(let j=0; j<2; j++) {
+          for(let k=0; k<2; k++) {
+            const x = (i===0 ? -A/2 : A/2);
+            const y = (j===0 ? -A/2 : A/2);
+            const z = (k===0 ? -A/2 : A/2);
+            createAtom(x, y, z, r, COLOR_CORNER, scale);
+          }
+        }
+      }
+      // 中心
+      createAtom(0, 0, 0, r, COLOR_CENTER, scale);
+      createBoxOutline(A);
+    }
+
+    // 面心立方格子 (FCC)
+    function buildFCC(scale) {
+      const r = A * Math.sqrt(2) / 4;
+      // 頂点
+      for(let i=0; i<2; i++) {
+        for(let j=0; j<2; j++) {
+          for(let k=0; k<2; k++) {
+            const x = (i===0 ? -A/2 : A/2);
+            const y = (j===0 ? -A/2 : A/2);
+            const z = (k===0 ? -A/2 : A/2);
+            createAtom(x, y, z, r, COLOR_CORNER, scale);
+          }
+        }
+      }
+      // 面の中心
+      createAtom(A/2, 0, 0, r, COLOR_FACE, scale);
+      createAtom(-A/2, 0, 0, r, COLOR_FACE, scale);
+      createAtom(0, A/2, 0, r, COLOR_FACE, scale);
+      createAtom(0, -A/2, 0, r, COLOR_FACE, scale);
+      createAtom(0, 0, A/2, r, COLOR_FACE, scale);
+      createAtom(0, 0, -A/2, r, COLOR_FACE, scale);
+      createBoxOutline(A);
+    }
+
+    // 六方最密構造 (HCP) - 六角柱モデル
+    function buildHCP(scale) {
+      const c = A * Math.sqrt(8/3); // 高さ
+      const r = A / 2;
+      
+      // 上面・底面層
+      for (let z of [-c/2, c/2]) {
+        createAtom(0, 0, z, r, COLOR_CORNER, scale); // 中心
+        for(let i=0; i<6; i++) { // 周囲6個
+          const theta = i * Math.PI / 3;
+          createAtom(A * Math.cos(theta), A * Math.sin(theta), z, r, COLOR_CORNER, scale);
+        }
+      }
+      
+      // 中間層 (3個)
+      const midDist = A / Math.sqrt(3);
+      for(let i=0; i<3; i++) {
+        const theta = (i * 120 + 30) * Math.PI / 180;
+        createAtom(midDist * Math.cos(theta), midDist * Math.sin(theta), 0, r, COLOR_HCP_MID, scale);
+      }
+      
+      createHexPrismOutline(A, c);
+    }
+
+    // --- UI制御 ---
+    function setupUI() {
+      // 構造情報の更新
+      window.updateInfo = function(type) {
+        const data = crystalData[type];
+        document.getElementById('info-atoms').innerText = data.atoms;
+        document.getElementById('info-coordination').innerText = data.coordination;
+        document.getElementById('info-packing').innerText = data.packing.toFixed(1) + '%';
+        document.getElementById('info-desc').innerText = data.desc;
+        
+        // 数式の描画
+        const formulaElement = document.getElementById('info-formula');
+        if (window.katex) {
+          try {
+            katex.render(data.formula, formulaElement, {
+              throwOnError: false,
+              displayMode: true
+            });
+          } catch (e) {
+            formulaElement.innerText = "数式の読み込みエラー";
+          }
+        }
+      };
+
+      // 構造の切り替え
+      document.getElementById('lattice-select').addEventListener('change', (e) => {
+        const type = e.target.value;
+        const scale = parseFloat(document.getElementById('atom-scale').value);
+        updateInfo(type);
+        buildLattice(type, scale);
+      });
+
+      // スケール変更
+      document.getElementById('atom-scale').addEventListener('input', (e) => {
+        const scale = parseFloat(e.target.value);
+        document.getElementById('scale-val').innerText = Math.round(scale * 100) + '%';
+        const type = document.getElementById('lattice-select').value;
+        buildLattice(type, scale);
+      });
+
+      // スライダーの初期設定
+      const axes = ['x', 'y', 'z'];
+      axes.forEach((axis, idx) => {
+        const input = document.getElementById(`slice-${axis}`);
+        input.min = -MAX_CLIP;
+        input.max = MAX_CLIP;
+        input.step = 0.1;
+        input.value = MAX_CLIP;
+        
+        input.addEventListener('input', (e) => {
+          const val = parseFloat(e.target.value);
+          clipPlanes[idx].constant = val;
+          document.getElementById(`slice-${axis}-val`).innerText = val.toFixed(1);
+        });
+      });
+
+      // スライスリセット
+      document.getElementById('reset-slice').addEventListener('click', () => {
+        axes.forEach((axis, idx) => {
+          const input = document.getElementById(`slice-${axis}`);
+          input.value = MAX_CLIP;
+          clipPlanes[idx].constant = MAX_CLIP;
+          document.getElementById(`slice-${axis}-val`).innerText = MAX_CLIP.toFixed(1);
+        });
+      });
+
+      // 自動回転
+      document.getElementById('auto-rotate').addEventListener('change', (e) => {
+        controls.autoRotate = e.target.checked;
+      });
+    }
+
+    // カメラの中心をUIパネルの分だけ左にずらす関数
+    function updateCameraOffset() {
+      if (window.innerWidth > 640) { // PCなどの横長画面の場合
+        const panelWidth = 460; // パネルの幅(広げた分)と余白を考慮した概算ピクセル数
+        // 視界の中心を右にずらすことで、相対的にモデルを左に寄せる
+        camera.setViewOffset(
+          window.innerWidth, window.innerHeight,
+          panelWidth / 2, 0,
+          window.innerWidth, window.innerHeight
+        );
+      } else {
+        camera.clearViewOffset();
+      }
+    }
+
+    function onWindowResize() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      updateCameraOffset();
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    // --- メインループ ---
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update(); // autoRotate用の更新
+      renderer.render(scene, camera);
+    }
+
+    // 起動
+    window.onload = init;
+
+  </script>
+</body>
+</html>
